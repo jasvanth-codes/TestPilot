@@ -1,4 +1,4 @@
-name: TestPilot V3 CI/CD Verification
+﻿name: TestPilot V3 CI/CD Verification
 
 on:
   push:
@@ -32,6 +32,7 @@ jobs:
       - name: Install Python Engine Dependencies
         working-directory: apps/engine
         run: |
+          mkdir -p reports screenshots/baselines
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r requirements.txt
@@ -39,13 +40,15 @@ jobs:
 
       - name: Install Backend Dependencies & Run E2E Suite
         working-directory: apps/backend
-        env:
-          MONGODB_URI: mongodb://127.0.0.1:27017/testpilot_ci
-          JWT_SECRET: ci_verification_secret_key_2026
-          CLIENT_URL: http://localhost:5173
-          PYTHON_PATH: ${{ github.workspace }}/apps/engine/.venv/bin/python
-          ENGINE_DIR: ${{ github.workspace }}/apps/engine
         run: |
+          cat << 'EOF' > .env
+          MONGO_URI=mongodb://127.0.0.1:27017/testpilot_ci
+          MONGODB_URI=mongodb://127.0.0.1:27017/testpilot_ci
+          JWT_SECRET=ci_verification_secret_key_2026
+          CLIENT_URL=http://localhost:5173
+          PYTHON_PATH=../engine/.venv/bin/python
+          ENGINE_DIR=../engine
+          EOF
           npm install
           node verify_e2e.js
 
