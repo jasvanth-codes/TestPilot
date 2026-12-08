@@ -134,7 +134,7 @@ exports.forgotPassword = async (req, res, next) => {
 
     res.json({
       message: genericMsg,
-      ...(mailResult.mode === 'PREVIEW_LOGGED' ? { previewResetUrl: resetUrl } : {})
+      ...(mailResult.mode === 'PREVIEW_LOGGED' ? { previewResetUrl: process.env.NODE_ENV === 'production' ? undefined : resetUrl, } : {})
     });
   } catch (err) {
     next(err);
@@ -225,3 +225,4 @@ exports.demoLogin = async (_req, res, next) => {
 exports.me = async (req, res) => {
   res.json({ user: req.user });
 };
+

@@ -29,7 +29,7 @@ app.use(cors({
     if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ''))) {
       return callback(null, true);
     }
-    return callback(new Error('CORS policy blocked this origin.'));
+    return callback(null, false);
   }
 }));
 
@@ -82,3 +82,4 @@ connectDB()
     console.error('Failed to connect to MongoDB:', err.message);
     process.exit(1);
   });
+

@@ -10,9 +10,10 @@ RUN apt-get update && apt-get install -y curl ca-certificates gnupg \
 
 WORKDIR /app
 
-# Install Python engine dependencies
+# Install Python engine dependencies pinned to image Chromium binary
 COPY apps/engine/requirements.txt ./apps/engine/requirements.txt
-RUN pip install --no-cache-dir -r ./apps/engine/requirements.txt
+RUN pip install --no-cache-dir -r ./apps/engine/requirements.txt \
+  && pip install --no-cache-dir --force-reinstall playwright==1.51.0
 
 # Install Backend Node dependencies
 COPY apps/backend/package*.json ./apps/backend/

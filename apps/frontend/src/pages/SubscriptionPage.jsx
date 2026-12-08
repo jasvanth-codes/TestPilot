@@ -127,13 +127,13 @@ export default function SubscriptionPage() {
     }
   }
 
-  if (loading || !data) {
+  if (loading) {
     return <div className="page-container"><p>Loading Subscription & Usage...</p></div>;
   }
 
-  const currentPlan = data.subscription?.plan || 'Free';
-  const isLiveGateway = data.paymentGateway === 'razorpay_live';
-  const usage = data.usage || {};
+  const currentPlan = data?.subscription?.plan || 'Free';
+  const isLiveGateway = data?.paymentGateway === 'razorpay_live';
+  const usage = data?.usage || { projectsUsed: 0, projectsLimit: 3, monthlyScansUsed: 0, monthlyScansLimit: 25 };
 
   return (
     <div className="page-container">
@@ -263,3 +263,4 @@ export default function SubscriptionPage() {
     </div>
   );
 }
+
