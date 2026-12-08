@@ -1,5 +1,9 @@
 ﻿import ipaddress
+import os
+import re
+import shutil
 import socket
+import tempfile
 import time
 from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
@@ -44,7 +48,7 @@ def make_check(key, name, status, description, evidence, severity="Informational
     }
 
 
-def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
+def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str, video_path: str = None):
     start_ts = time.time()
     checks = []
     console_errors = []
@@ -56,13 +60,21 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
     if not is_safe_public_url(url):
         raise ValueError("Blocked unsafe or non-public URL inside testing engine.")
 
+    temp_video_dir = tempfile.mkdtemp(prefix="testpilot_vid_") if video_path else None
     browser = playwright.chromium.launch(headless=True)
+    recorded_video_file = None
+
     try:
-        # --- DESKTOP CONTEXT (1440x900) ---
-        desktop_ctx = browser.new_context(
-            viewport={"width": 1440, "height": 900},
-            user_agent="TestPilot-QualityMonitor/1.0 (+LocalPrototype)"
-        )
+        # --- DESKTOP CONTEXT (1440x900) + OPTIONAL VIDEO RECORDING ---
+        ctx_kwargs = {
+            "viewport": {"width": 1440, "height": 900},
+            "user_agent": "TestPilot-QualityMonitor/2.0 (+AutomatedInspection)",
+        }
+        if temp_video_dir:
+            ctx_kwargs["record_video_dir"] = temp_video_dir
+            ctx_kwargs["record_video_size"] = {"width": 1280, "height": 800}
+
+        desktop_ctx = browser.new_context(**ctx_kwargs)
         page = desktop_ctx.new_page()
 
         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
@@ -84,7 +96,6 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
         try:
             response = page.goto(url, wait_until="networkidle", timeout=25000)
         except Exception:
-            # Fallback to domcontentloaded for sites with long-polling scripts
             response = page.goto(url, wait_until="domcontentloaded", timeout=25000)
         load_ms = int((time.time() - load_start) * 1000)
 
@@ -208,14 +219,14 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
             if not is_safe_public_url(link):
                 continue
             try:
-                req = Request(link, method="HEAD", headers={"User-Agent": "TestPilot-LinkChecker/1.0"})
+                req = Request(link, method="HEAD", headers={"User-Agent": "TestPilot-LinkChecker/2.0"})
                 with urlopen(req, timeout=6) as resp:
                     if resp.status >= 400:
                         broken_links.append(f"{resp.status} {link}")
             except HTTPError as he:
                 if he.code == 405:
                     try:
-                        req_get = Request(link, method="GET", headers={"User-Agent": "TestPilot-LinkChecker/1.0"})
+                        req_get = Request(link, method="GET", headers={"User-Agent": "TestPilot-LinkChecker/2.0"})
                         with urlopen(req_get, timeout=6) as resp2:
                             if resp2.status >= 400:
                                 broken_links.append(f"{resp2.status} {link}")
@@ -344,6 +355,112 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
                 )
             )
 
+        # --- NEW V2 PERFORMANCE, ACCESSIBILITY, SEO, SECURITY & FORM CHECKS ON LIVE PAGE ---
+        perf_and_audit = page.evaluate(
+            """() => {
+                const nav = performance.getEntriesByType('navigation')[0];
+                const ttfb = nav ? Math.max(0, Math.round(nav.responseStart - nav.requestStart)) : null;
+                const domLoaded = nav ? Math.max(0, Math.round(nav.domContentLoadedEventEnd - nav.startTime)) : null;
+
+                const fcpEntry = performance.getEntriesByName('first-contentful-paint')[0];
+                const fcp = fcpEntry ? Math.round(fcpEntry.startTime) : null;
+
+                let cls = 0;
+                const shifts = performance.getEntriesByType('layout-shift') || [];
+                for (const s of shifts) {
+                    if (!s.hadRecentInput) cls += s.value;
+                }
+                cls = Math.round(cls * 1000) / 1000;
+
+                const resources = performance.getEntriesByType('resource') || [];
+                let totalBytes = nav && nav.transferSize ? nav.transferSize : 0;
+                for (const r of resources) {
+                    if (r.transferSize) totalBytes += r.transferSize;
+                }
+
+                // Accessibility controls & landmarks
+                const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+                const unlabeledButtons = buttons.filter(b => {
+                    const txt = (b.innerText || b.textContent || '').trim();
+                    const aria = (b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
+                    return !txt && !aria;
+                }).length;
+
+                const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea'));
+                const unlabeledInputs = inputs.filter(inp => {
+                    const id = inp.getAttribute('id');
+                    const hasForLabel = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false;
+                    const wrappedLabel = Boolean(inp.closest('label'));
+                    const aria = (inp.getAttribute('aria-label') || inp.getAttribute('placeholder') || '').trim();
+                    return !hasForLabel && !wrappedLabel && !aria;
+                }).length;
+
+                const hasMain = Boolean(document.querySelector('main, [role="main"]'));
+
+                // Favicon & Open Graph / Canonical
+                const favicon = document.querySelector('link[rel~="icon"], link[rel="shortcut icon"]');
+                const ogTitle = (document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '').trim();
+                const ogDesc = (document.querySelector('meta[property="og:description"]')?.getAttribute('content') || '').trim();
+                const canonical = (document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '').trim();
+
+                // Mixed content check
+                const isHttps = window.location.protocol === 'https:';
+                const mixedUrls = [];
+                if (isHttps) {
+                    document.querySelectorAll('img[src^="http://"], script[src^="http://"], link[href^="http://"], iframe[src^="http://"]').forEach(el => {
+                        const u = el.getAttribute('src') || el.getAttribute('href');
+                        if (u) mixedUrls.push(u.slice(0, 90));
+                    });
+                }
+
+                // Public forms & search inputs
+                const forms = Array.from(document.querySelectorAll('form'));
+                const searchInputs = Array.from(document.querySelectorAll('input[type="search"], input[name*="search" i], input[placeholder*="search" i]'));
+
+                return {
+                    ttfb,
+                    domLoaded,
+                    fcp,
+                    cls,
+                    resourceCount: resources.length,
+                    totalKb: Math.round(totalBytes / 1024),
+                    unlabeledButtons,
+                    unlabeledInputs,
+                    hasMain,
+                    hasFavicon: Boolean(favicon),
+                    faviconHref: favicon ? (favicon.getAttribute('href') || '') : '',
+                    ogTitle,
+                    ogDesc,
+                    canonical,
+                    isHttps,
+                    mixedUrls,
+                    formCount: forms.length,
+                    searchInputCount: searchInputs.length,
+                    htmlSample: document.documentElement.innerHTML.slice(0, 120000)
+                };
+            }"""
+        )
+
+        # Safe non-destructive empty/special-character probe on public search inputs (if present)
+        form_probe_note = f"{perf_and_audit['formCount']} form(s), {perf_and_audit['searchInputCount']} search input(s) inspected."
+        form_probe_failed = False
+        if perf_and_audit["searchInputCount"] > 0:
+            try:
+                search_loc = page.locator('input[type="search"], input[name*="search" i], input[placeholder*="search" i]').first
+                if search_loc.is_visible(timeout=1500):
+                    before_errs = len(console_errors)
+                    search_loc.fill("")
+                    search_loc.fill("TestPilot_Probe_@#%_தமிழ்")
+                    page.wait_for_timeout(400)
+                    search_loc.fill("")
+                    if len(console_errors) > before_errs:
+                        form_probe_failed = True
+                        form_probe_note = "Search input triggered JS console error during empty/Unicode boundary probe."
+                    else:
+                        form_probe_note = "Tested empty & special-character/Unicode input resilience on public search field with 0 errors."
+            except Exception:
+                pass
+
         # 8. Desktop screenshot
         page.screenshot(path=desktop_path, full_page=False)
         checks.append(
@@ -361,14 +478,25 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
         desktop_overflow = page.evaluate(
             "() => document.documentElement.scrollWidth > document.documentElement.clientWidth"
         )
+
+        # Close desktop context to finalize .webm video file
+        video_obj = page.video if temp_video_dir else None
         desktop_ctx.close()
+        if video_obj and video_path:
+            try:
+                raw_vid = video_obj.path()
+                if raw_vid and os.path.exists(raw_vid):
+                    shutil.move(raw_vid, video_path)
+                    recorded_video_file = os.path.basename(video_path)
+            except Exception:
+                pass
 
         # --- MOBILE CONTEXT (390x844) ---
         mobile_ctx = browser.new_context(
             viewport={"width": 390, "height": 844},
             is_mobile=True,
             device_scale_factor=2,
-            user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 TestPilot/1.0"
+            user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 TestPilot/2.0"
         )
         m_page = mobile_ctx.new_page()
         try:
@@ -403,6 +531,14 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
                     clientWidth: document.documentElement.clientWidth
                 };
             }"""
+        )
+
+        # 13. Basic page metadata (collected directly from mobile/live page without extra context)
+        meta_info = m_page.evaluate(
+            """() => ({
+                description: (document.querySelector('meta[name="description"]')?.getAttribute('content') || '').trim(),
+                lang: (document.documentElement.getAttribute('lang') || '').trim()
+            })"""
         )
         mobile_ctx.close()
 
@@ -486,24 +622,6 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
             )
 
         # 13. Basic page metadata
-        meta_info = {
-            "description": "",
-            "lang": "",
-        }
-        # Re-read from response or simple check
-        with browser.new_context(viewport={"width": 1280, "height": 720}) as meta_ctx:
-            mp = meta_ctx.new_page()
-            try:
-                mp.goto(final_url, wait_until="domcontentloaded", timeout=15000)
-                meta_info = mp.evaluate(
-                    """() => ({
-                        description: (document.querySelector('meta[name="description"]')?.getAttribute('content') || '').trim(),
-                        lang: (document.documentElement.getAttribute('lang') || '').trim()
-                    })"""
-                )
-            except Exception:
-                pass
-
         if meta_info["description"] and meta_info["lang"]:
             checks.append(
                 make_check(
@@ -567,8 +685,300 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
                 )
             )
 
+        # 15. Server Response Time & Navigation Timing (TTFB)
+        ttfb = perf_and_audit["ttfb"]
+        dom_loaded = perf_and_audit["domLoaded"]
+        if ttfb is not None and ttfb <= 1500:
+            checks.append(
+                make_check(
+                    "navigation_timing_ttfb",
+                    "Server Response Time (TTFB)",
+                    "PASS",
+                    "Server initial response time (TTFB) is within healthy threshold (<= 1500 ms).",
+                    f"TTFB: {ttfb} ms | DOMContentLoaded: {dom_loaded} ms",
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "navigation_timing_ttfb",
+                    "Server Response Time (TTFB)",
+                    "WARNING",
+                    "High server response latency (TTFB > 1500 ms) or cold-start delay observed.",
+                    f"TTFB: {ttfb} ms | DOMContentLoaded: {dom_loaded} ms",
+                    "Medium",
+                    "Enable edge caching, optimize backend cold starts, or use CDN static delivery.",
+                )
+            )
+
+        # 16. Core Web Vitals (FCP & Cumulative Layout Shift)
+        fcp = perf_and_audit["fcp"]
+        cls = perf_and_audit["cls"]
+        if (fcp is None or fcp <= 2500) and cls <= 0.1:
+            checks.append(
+                make_check(
+                    "core_web_vitals",
+                    "Core Web Vitals (FCP & CLS)",
+                    "PASS",
+                    "First Contentful Paint and Cumulative Layout Shift meet good UX thresholds.",
+                    f"FCP: {fcp if fcp is not None else 'N/A'} ms | CLS: {cls}",
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "core_web_vitals",
+                    "Core Web Vitals (FCP & CLS)",
+                    "WARNING",
+                    "Render speed or layout stability exceeded recommended thresholds (FCP <= 2500ms, CLS <= 0.1).",
+                    f"FCP: {fcp if fcp is not None else 'N/A'} ms | CLS: {cls}",
+                    "Low",
+                    "Reserve explicit width/height on images and defer non-critical render-blocking scripts.",
+                )
+            )
+
+        # 17. Page Weight & Subresource Budget
+        total_kb = perf_and_audit["totalKb"]
+        res_count = perf_and_audit["resourceCount"]
+        if total_kb <= 3500:
+            checks.append(
+                make_check(
+                    "page_weight_budget",
+                    "Page Transfer Weight & Asset Count",
+                    "PASS",
+                    "Total initial page transfer size is within the 3.5 MB performance budget.",
+                    f"Transferred: {total_kb} KB across {res_count} subresource(s).",
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "page_weight_budget",
+                    "Page Transfer Weight & Asset Count",
+                    "WARNING",
+                    "Initial page weight exceeds 3.5 MB, which may slow mobile connections.",
+                    f"Transferred: {total_kb} KB across {res_count} subresource(s).",
+                    "Low",
+                    "Compress hero images to WebP/AVIF and code-split large JavaScript bundles.",
+                )
+            )
+
+        # 18. Accessibility Controls & Landmarks
+        unlabeled_btns = perf_and_audit["unlabeledButtons"]
+        unlabeled_inps = perf_and_audit["unlabeledInputs"]
+        has_main = perf_and_audit["hasMain"]
+        if unlabeled_btns == 0 and unlabeled_inps == 0 and has_main:
+            checks.append(
+                make_check(
+                    "accessibility_controls",
+                    "Accessibility Controls & Landmarks",
+                    "PASS",
+                    "Interactive buttons, form fields, and <main> landmark expose accessible names.",
+                    f"0 unlabeled buttons, 0 unlabeled inputs, <main> landmark present.",
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "accessibility_controls",
+                    "Accessibility Controls & Landmarks",
+                    "WARNING",
+                    "One or more interactive controls or landmarks lack accessible labels.",
+                    f"Unlabeled buttons: {unlabeled_btns} | Unlabeled inputs: {unlabeled_inps} | <main> present: {has_main}",
+                    "Low",
+                    "Add aria-label to icon-only buttons, associate <label> tags with inputs, and wrap primary content in <main>.",
+                )
+            )
+
+        # 19. Favicon & App Icon Presence
+        if perf_and_audit["hasFavicon"]:
+            checks.append(
+                make_check(
+                    "favicon_presence",
+                    "Favicon & Browser Icon",
+                    "PASS",
+                    "Document declares a browser favicon link element.",
+                    f'Icon href: "{perf_and_audit["faviconHref"][:90]}"',
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "favicon_presence",
+                    "Favicon & Browser Icon",
+                    "WARNING",
+                    "No <link rel=\"icon\"> element found in document head.",
+                    "Missing favicon declaration.",
+                    "Low",
+                    "Include <link rel=\"icon\" href=\"/favicon.ico\"> so browser tabs and bookmarks display brand identity.",
+                )
+            )
+
+        # 20. Open Graph & Canonical SEO Tags
+        og_title = perf_and_audit["ogTitle"]
+        og_desc = perf_and_audit["ogDesc"]
+        canonical = perf_and_audit["canonical"]
+        if og_title and og_desc:
+            checks.append(
+                make_check(
+                    "social_canonical_seo",
+                    "Open Graph & Social Preview Tags",
+                    "PASS",
+                    "Open Graph social preview metadata (og:title and og:description) is configured.",
+                    f'og:title="{og_title[:60]}" | canonical="{canonical or "not set"}"',
+                    "Informational",
+                )
+            )
+        else:
+            missing_og = []
+            if not og_title:
+                missing_og.append("og:title")
+            if not og_desc:
+                missing_og.append("og:description")
+            checks.append(
+                make_check(
+                    "social_canonical_seo",
+                    "Open Graph & Social Preview Tags",
+                    "INFO",
+                    "Social sharing Open Graph tags are incomplete (observational SEO check).",
+                    f"Missing: {', '.join(missing_og)} | canonical=\"{canonical or 'not set'}\"",
+                    "Informational",
+                    "Add og:title, og:description, and rel=\"canonical\" tags for rich link previews.",
+                )
+            )
+
+        # 21. HTTPS & Mixed Content Check
+        if perf_and_audit["isHttps"] and not perf_and_audit["mixedUrls"]:
+            checks.append(
+                make_check(
+                    "https_mixed_content",
+                    "HTTPS & Mixed Content Integrity",
+                    "PASS",
+                    "Site is served over HTTPS with zero insecure HTTP subresources.",
+                    f"Scheme: https | Mixed content URLs: 0",
+                    "Informational",
+                )
+            )
+        elif not perf_and_audit["isHttps"]:
+            checks.append(
+                make_check(
+                    "https_mixed_content",
+                    "HTTPS & Mixed Content Integrity",
+                    "FAIL",
+                    "Target website loaded over unencrypted HTTP instead of HTTPS.",
+                    f"Loaded URL: {final_url}",
+                    "High",
+                    "Enforce HTTPS with TLS certificates and automatic HTTP-to-HTTPS redirects.",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "https_mixed_content",
+                    "HTTPS & Mixed Content Integrity",
+                    "WARNING",
+                    "HTTPS page references insecure http:// assets.",
+                    "Mixed URLs: " + "; ".join(perf_and_audit["mixedUrls"][:3]),
+                    "Medium",
+                    "Upgrade all script, image, and stylesheet references to HTTPS.",
+                )
+            )
+
+        # 22. Client-Side Exposed Secret Pattern Scan
+        secret_patterns = [
+            (r"sk_live_[0-9a-zA-Z]{16,}", "Stripe Live Secret Key"),
+            (r"AKIA[0-9A-Z]{16}", "AWS Access Key ID"),
+            (r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----", "Private Cryptographic Key"),
+            (r"mongodb\+srv://[^\"'\s<>]+:[^\"'\s<>]+@", "MongoDB Connection URI with Credentials"),
+        ]
+        exposed_matches = []
+        html_blob = perf_and_audit["htmlSample"]
+        for pattern, label in secret_patterns:
+            if re.search(pattern, html_blob):
+                exposed_matches.append(label)
+
+        if not exposed_matches:
+            checks.append(
+                make_check(
+                    "exposed_secret_scan",
+                    "Client-Side Secret Exposure Scan",
+                    "PASS",
+                    "No hardcoded API secret keys, private keys, or database URIs detected in public HTML.",
+                    "Scanned public DOM for common credential patterns (0 matches).",
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "exposed_secret_scan",
+                    "Client-Side Secret Exposure Scan",
+                    "FAIL",
+                    "Potential sensitive credential pattern detected in public client markup.",
+                    "Detected: " + ", ".join(exposed_matches),
+                    "Critical",
+                    "Immediately rotate exposed credentials and move secrets to server-side environment variables.",
+                )
+            )
+
+        # 23. Public Form & Edge-Case Input Resilience
+        if not form_probe_failed:
+            checks.append(
+                make_check(
+                    "form_edge_case_resilience",
+                    "Public Form & Edge-Case Resilience",
+                    "PASS",
+                    "Public form controls and search inputs handled inspection without runtime errors.",
+                    form_probe_note,
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "form_edge_case_resilience",
+                    "Public Form & Edge-Case Resilience",
+                    "WARNING",
+                    "Public input field raised console errors during boundary/Unicode probe.",
+                    form_probe_note,
+                    "Medium",
+                    "Sanitize and guard client-side search/filter handlers against empty and special characters.",
+                )
+            )
+
+        # 24. Video Defect Proof Capture
+        if recorded_video_file:
+            checks.append(
+                make_check(
+                    "session_video_recording",
+                    "Browser Session Video Recording",
+                    "PASS",
+                    "Recorded full Chromium inspection session video (.webm) for defect replay.",
+                    f"Saved video file: {recorded_video_file}",
+                    "Informational",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "session_video_recording",
+                    "Browser Session Video Recording",
+                    "INFO",
+                    "Video recording was not enabled for this CLI invocation.",
+                    "Static PNG screenshots captured.",
+                    "Informational",
+                )
+            )
+
     finally:
         browser.close()
+        if temp_video_dir and os.path.exists(temp_video_dir):
+            shutil.rmtree(temp_video_dir, ignore_errors=True)
 
     duration_ms = int((time.time() - start_ts) * 1000)
     passed = sum(1 for c in checks if c["status"] == "PASS")
@@ -587,6 +997,7 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
         "final_url": final_url,
         "overall_status": overall_status,
         "duration_ms": duration_ms,
+        "video_recording": recorded_video_file,
         "summary": {
             "passed": passed,
             "failed": failed,
@@ -597,6 +1008,6 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str):
         "checks": checks,
         "limitations_note": (
             "Browser-based checks inspect public pages at a single point in time. "
-            "They do not replace full WCAG accessibility audits, penetration testing, or authenticated user workflows."
+            "They do not replace full WCAG accessibility audits, authenticated workflow suites, or server-side database/unit tests."
         ),
     }

@@ -23,16 +23,18 @@ def main():
 
     desktop_file = f"{args.run_id}_desktop.png"
     mobile_file = f"{args.run_id}_mobile.png"
+    video_file = f"{args.run_id}_desktop.webm"
     pdf_file = f"{args.run_id}.pdf"
     json_file = f"{args.run_id}.json"
 
     desktop_path = os.path.join(screenshots_dir, desktop_file)
     mobile_path = os.path.join(screenshots_dir, mobile_file)
+    video_path = os.path.join(screenshots_dir, video_file)
     pdf_path = os.path.join(reports_dir, pdf_file)
     json_path = os.path.join(reports_dir, json_file)
 
     with sync_playwright() as p:
-        scan_result = run_all_checks(p, args.url, desktop_path, mobile_path)
+        scan_result = run_all_checks(p, args.url, desktop_path, mobile_path, video_path=video_path)
 
     full_report = {
         "run_id": args.run_id,
@@ -41,6 +43,7 @@ def main():
         "tested_at": datetime.now(timezone.utc).isoformat(),
         "desktop_screenshot": desktop_file,
         "mobile_screenshot": mobile_file,
+        "video_recording": scan_result.get("video_recording"),
         "pdf_report": pdf_file,
         **scan_result,
     }
