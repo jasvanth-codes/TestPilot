@@ -5,6 +5,11 @@ const userSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
   isDemo: { type: Boolean, default: false },
+  isEmailVerified: { type: Boolean, default: false },
+  emailVerifyTokenHash: { type: String, default: null },
+  emailVerifyExpires: { type: Date, default: null },
+  resetPasswordTokenHash: { type: String, default: null },
+  resetPasswordExpires: { type: Date, default: null },
   notificationPreferences: {
     enabled: { type: Boolean, default: true },
     alertEmail: { type: String, default: '' },

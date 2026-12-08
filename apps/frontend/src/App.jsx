@@ -26,6 +26,8 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<AuthPage />} />
+          <Route path="/reset-password" element={<AuthPage />} />
+          <Route path="/verify-email" element={<AuthPage />} />
           <Route
             path="/"
             element={

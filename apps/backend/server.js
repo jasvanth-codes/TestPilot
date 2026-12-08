@@ -10,9 +10,54 @@ const { errorHandler } = require('./middleware/errorHandler');
 const { startScheduler } = require('./services/schedulerService');
 
 const app = express();
+app.set('trust proxy', 1);
 
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }));
-app.use(express.json({ limit: '200kb' }));
+// Basic security headers
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/$/, ''));
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ''))) {
+      return callback(null, true);
+    }
+    return callback(new Error('CORS policy blocked this origin.'));
+  }
+}));
+
+app.use(express.json({ limit: '250kb' }));
+
+// Lightweight sliding-window rate limiter for public SaaS protection
+const rateBuckets = new Map();
+function createRateLimiter({ windowMs, maxRequests, keyPrefix }) {
+  return (req, res, next) => {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const key = `${keyPrefix}:${ip}`;
+    const now = Date.now();
+    const record = rateBuckets.get(key);
+
+    if (!record || now > record.resetAt) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    if (record.count >= maxRequests) {
+      return res.status(429).json({ message: 'Too many requests. Please try again in a few minutes.' });
+    }
+    record.count += 1;
+    next();
+  };
+}
+
+const authLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, maxRequests: 60, keyPrefix: 'auth' });
+const scanLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, maxRequests: 25, keyPrefix: 'scan' });
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -22,7 +67,8 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api/projects/:id/run', scanLimiter);
 app.use('/api', apiRoutes);
 app.use(errorHandler);
 

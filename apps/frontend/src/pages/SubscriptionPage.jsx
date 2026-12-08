@@ -1,6 +1,17 @@
 ﻿import { useEffect, useState } from 'react';
-import { CreditCard, Check, Zap, Shield, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { CreditCard, Check, Zap, Shield, AlertCircle, CheckCircle2, Lock } from 'lucide-react';
 import api from '../services/api';
+
+function loadRazorpayScript() {
+  return new Promise((resolve) => {
+    if (window.Razorpay) return resolve(true);
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 function UsageMeter({ label, used, limit, unit = '' }) {
   const pct = Math.min(100, Math.round(((used || 0) / Math.max(1, limit || 1)) * 100));
@@ -52,11 +63,65 @@ export default function SubscriptionPage() {
       setUpdating(true);
       setNotice('');
       setError('');
-      const res = await api.post('/subscription/plan', { plan: planName, billingCycle });
-      setData(res.data);
-      setNotice(res.data.message || `Switched to ${planName} plan.`);
+
+      if (planName === 'Free') {
+        const res = await api.post('/subscription/plan', { plan: 'Free', billingCycle });
+        setData(res.data);
+        setNotice(res.data.message || 'Switched to Free Starter plan.');
+        return;
+      }
+
+      // Initiate Razorpay order (falls back cleanly to sandbox when RAZORPAY_KEY_ID is unset)
+      const orderRes = await api.post('/subscription/razorpay/order', { billingCycle });
+      if (orderRes.data?.mode === 'sandbox') {
+        const res = await api.post('/subscription/plan', { plan: 'Pro', billingCycle });
+        setData(res.data);
+        setNotice(`${res.data.message} (Sandbox mode — add RAZORPAY_KEY_ID in .env to enable live UPI/Card checkout)`);
+        return;
+      }
+
+      const scriptLoaded = await loadRazorpayScript();
+      if (!scriptLoaded) {
+        setError('Unable to load Razorpay Checkout script. Check your internet connection.');
+        return;
+      }
+
+      const { keyId, orderId, amount, currency, customer } = orderRes.data;
+      const options = {
+        key: keyId,
+        amount,
+        currency,
+        name: 'TestPilot SaaS',
+        description: `Pro Agency Plan (${billingCycle === 'annual' ? 'Annual' : 'Monthly'})`,
+        order_id: orderId,
+        prefill: {
+          name: customer?.name || '',
+          email: customer?.email || ''
+        },
+        theme: { color: '#0284c7' },
+        handler: async function (response) {
+          try {
+            const verifyRes = await api.post('/subscription/razorpay/verify', {
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              billingCycle
+            });
+            setData(verifyRes.data);
+            setNotice(verifyRes.data.message || 'Payment verified! Pro Agency activated.');
+          } catch (verifyErr) {
+            setError(verifyErr.response?.data?.message || 'Payment signature verification failed.');
+          }
+        }
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (resp) => {
+        setError(resp.error?.description || 'Payment failed or was cancelled.');
+      });
+      rzp.open();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to update subscription plan.');
+      setError(err.response?.data?.message || 'Failed to process subscription request.');
     } finally {
       setUpdating(false);
     }
@@ -67,6 +132,7 @@ export default function SubscriptionPage() {
   }
 
   const currentPlan = data.subscription?.plan || 'Free';
+  const isLiveGateway = data.paymentGateway === 'razorpay_live';
   const usage = data.usage || {};
 
   return (
@@ -108,12 +174,12 @@ export default function SubscriptionPage() {
 
       {/* Current Usage Overview */}
       <div className="card" style={{ padding: 20, marginBottom: 24 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
           <h2 style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
             <CreditCard size={18} color="#0284c7" /> Active Plan: <strong>{currentPlan}</strong>
           </h2>
-          <span style={{ fontSize: 12, color: '#64748b' }}>
-            Minimum Uptime Interval: <strong>Every {usage.minUptimeIntervalMinutes} min</strong>
+          <span style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Lock size={13} /> Billing Mode: <strong>{isLiveGateway ? 'Razorpay Live Checkout (UPI / Cards)' : 'Local Sandbox Mode'}</strong>
           </span>
         </div>
 
@@ -138,7 +204,7 @@ export default function SubscriptionPage() {
             )}
           </div>
           <div style={{ fontSize: 32, fontWeight: 800, margin: '10px 0' }}>
-            $0 <span style={{ fontSize: 13, fontWeight: 400, color: '#64748b' }}>/ month</span>
+            ₹0 <span style={{ fontSize: 13, fontWeight: 400, color: '#64748b' }}>/ month</span>
           </div>
           <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 20px', fontSize: 13, color: '#334155', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <li><Check size={14} color="#16a34a" /> Up to 3 monitored websites</li>
@@ -169,8 +235,10 @@ export default function SubscriptionPage() {
             )}
           </div>
           <div style={{ fontSize: 32, fontWeight: 800, margin: '10px 0' }}>
-            ${billingCycle === 'annual' ? 23 : 29}{' '}
-            <span style={{ fontSize: 13, fontWeight: 400, color: '#64748b' }}>/ month</span>
+            ₹{billingCycle === 'annual' ? '399' : '499'}{' '}
+            <span style={{ fontSize: 13, fontWeight: 400, color: '#64748b' }}>
+              / month {billingCycle === 'annual' ? '(billed ₹4,790/yr)' : ''}
+            </span>
           </div>
           <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 20px', fontSize: 13, color: '#334155', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <li><Check size={14} color="#16a34a" /> Up to 25 monitored websites</li>
@@ -184,7 +252,11 @@ export default function SubscriptionPage() {
             disabled={currentPlan === 'Pro' || updating}
             onClick={() => handleSelectPlan('Pro')}
           >
-            {currentPlan === 'Pro' ? 'Active Plan' : 'Upgrade to Pro (Sandbox)'}
+            {currentPlan === 'Pro'
+              ? 'Active Plan'
+              : isLiveGateway
+              ? `Pay ₹${billingCycle === 'annual' ? '4,790' : '499'} via Razorpay`
+              : 'Upgrade to Pro (Sandbox)'}
           </button>
         </div>
       </div>

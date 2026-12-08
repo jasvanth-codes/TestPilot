@@ -65,5 +65,8 @@ router.post('/team/issues/:issueId/comments', team.addIssueComment);
 // Phase 7: SaaS Subscription & Usage
 router.get('/subscription', subscription.getSubscriptionOverview);
 router.post('/subscription/plan', subscription.changeSubscriptionPlan);
+router.post('/subscription/razorpay/order', subscription.createRazorpayOrder);
+router.post('/subscription/razorpay/verify', subscription.verifyRazorpayPayment);
 
 module.exports = router;
+
