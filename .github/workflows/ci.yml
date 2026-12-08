@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-and-verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       mongodb:
         image: mongo:7
@@ -33,6 +33,7 @@ jobs:
         working-directory: apps/engine
         run: |
           python -m venv .venv
+          .venv/bin/pip install --upgrade pip
           .venv/bin/pip install -r requirements.txt
           .venv/bin/playwright install --with-deps chromium
 
@@ -45,11 +46,11 @@ jobs:
           PYTHON_PATH: ${{ github.workspace }}/apps/engine/.venv/bin/python
           ENGINE_DIR: ${{ github.workspace }}/apps/engine
         run: |
-          npm ci || npm install
+          npm install
           node verify_e2e.js
 
       - name: Install Frontend Dependencies & Production Build
         working-directory: apps/frontend
         run: |
-          npm ci || npm install
+          npm install
           npm run build
