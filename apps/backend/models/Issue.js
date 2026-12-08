@@ -1,5 +1,12 @@
 ﻿const mongoose = require('mongoose');
 
+const assignmentHistorySchema = new mongoose.Schema({
+  assignedToEmail: { type: String, default: 'Unassigned' },
+  assignedToName: { type: String, default: 'Unassigned' },
+  assignedByName: { type: String, required: true },
+  assignedAt: { type: Date, default: Date.now }
+}, { _id: false });
+
 const issueSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
@@ -17,7 +24,13 @@ const issueSchema = new mongoose.Schema({
   recommendation: { type: String, default: '' },
   screenshotFile: { type: String, default: null },
   occurrences: { type: Number, default: 1 },
-  lastDetectedAt: { type: Date, default: Date.now }
+  lastDetectedAt: { type: Date, default: Date.now },
+  assignedTo: {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    name: { type: String, default: '' },
+    email: { type: String, default: '' }
+  },
+  assignmentHistory: [assignmentHistorySchema]
 }, { timestamps: true });
 
 issueSchema.index({ projectId: 1, checkKey: 1 }, { unique: true });

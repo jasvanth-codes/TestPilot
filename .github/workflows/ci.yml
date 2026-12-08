@@ -1,0 +1,55 @@
+name: TestPilot V3 CI/CD Verification
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python 3.11 & Playwright
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python Engine Dependencies
+        working-directory: apps/engine
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt
+          .venv/bin/playwright install --with-deps chromium
+
+      - name: Install Backend Dependencies & Run E2E Suite
+        working-directory: apps/backend
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/testpilot_ci
+          JWT_SECRET: ci_verification_secret_key_2026
+          CLIENT_URL: http://localhost:5173
+          PYTHON_PATH: ${{ github.workspace }}/apps/engine/.venv/bin/python
+          ENGINE_DIR: ${{ github.workspace }}/apps/engine
+        run: |
+          npm ci || npm install
+          node verify_e2e.js
+
+      - name: Install Frontend Dependencies & Production Build
+        working-directory: apps/frontend
+        run: |
+          npm ci || npm install
+          npm run build

@@ -1,0 +1,193 @@
+﻿import { useEffect, useState } from 'react';
+import { CreditCard, Check, Zap, Shield, AlertCircle, CheckCircle2 } from 'lucide-react';
+import api from '../services/api';
+
+function UsageMeter({ label, used, limit, unit = '' }) {
+  const pct = Math.min(100, Math.round(((used || 0) / Math.max(1, limit || 1)) * 100));
+  const barColor = pct >= 90 ? '#dc2626' : pct >= 70 ? '#d97706' : '#0284c7';
+
+  return (
+    <div style={{ padding: 14, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
+        <span>{label}</span>
+        <span>{used} / {limit} {unit}</span>
+      </div>
+      <div style={{ height: 8, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
+        <div style={{ width: `${pct}%`, height: '100%', background: barColor, transition: 'width 0.25s ease' }} />
+      </div>
+      <div style={{ fontSize: 11, color: '#64748b', marginTop: 5 }}>{pct}% of current monthly allowance</div>
+    </div>
+  );
+}
+
+export default function SubscriptionPage() {
+  const [data, setData] = useState(null);
+  const [billingCycle, setBillingCycle] = useState('monthly');
+  const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  async function loadSubscription() {
+    try {
+      setError('');
+      const res = await api.get('/subscription');
+      setData(res.data);
+      if (res.data.subscription?.billingCycle) {
+        setBillingCycle(res.data.subscription.billingCycle);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load subscription details.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadSubscription();
+  }, []);
+
+  async function handleSelectPlan(planName) {
+    try {
+      setUpdating(true);
+      setNotice('');
+      setError('');
+      const res = await api.post('/subscription/plan', { plan: planName, billingCycle });
+      setData(res.data);
+      setNotice(res.data.message || `Switched to ${planName} plan.`);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to update subscription plan.');
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  if (loading || !data) {
+    return <div className="page-container"><p>Loading Subscription & Usage...</p></div>;
+  }
+
+  const currentPlan = data.subscription?.plan || 'Free';
+  const usage = data.usage || {};
+
+  return (
+    <div className="page-container">
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1>Subscription & Usage Limits</h1>
+          <p style={{ color: '#64748b', marginTop: 4 }}>
+            Track active website slots, monthly automated inspection runs, and manage your SaaS plan tier
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, background: '#f1f5f9', padding: 4, borderRadius: 8 }}>
+          <button
+            className={`btn btn-sm ${billingCycle === 'monthly' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setBillingCycle('monthly')}
+          >
+            Monthly
+          </button>
+          <button
+            className={`btn btn-sm ${billingCycle === 'annual' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setBillingCycle('annual')}
+          >
+            Annual (Save 20%)
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="alert-banner error" style={{ marginBottom: 16 }}>
+          <AlertCircle size={16} /> <span>{error}</span>
+        </div>
+      )}
+      {notice && (
+        <div style={{ marginBottom: 16, background: '#ecfdf5', color: '#065f46', padding: '10px 14px', borderRadius: 8, border: '1px solid #a7f3d0', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <CheckCircle2 size={16} /> <span>{notice}</span>
+        </div>
+      )}
+
+      {/* Current Usage Overview */}
+      <div className="card" style={{ padding: 20, marginBottom: 24 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <h2 style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <CreditCard size={18} color="#0284c7" /> Active Plan: <strong>{currentPlan}</strong>
+          </h2>
+          <span style={{ fontSize: 12, color: '#64748b' }}>
+            Minimum Uptime Interval: <strong>Every {usage.minUptimeIntervalMinutes} min</strong>
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+          <UsageMeter label="Monitored Websites" used={usage.projectsUsed} limit={usage.projectsLimit} unit="sites" />
+          <UsageMeter label="Monthly Automated Scans" used={usage.monthlyScansUsed} limit={usage.monthlyScansLimit} unit="runs" />
+        </div>
+      </div>
+
+      {/* Plan Comparison Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 20 }}>
+        {/* Free Tier */}
+        <div className="card" style={{ padding: 22, border: currentPlan === 'Free' ? '2px solid #0284c7' : '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: 18, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Shield size={18} color="#0284c7" /> Free Starter
+            </h3>
+            {currentPlan === 'Free' && (
+              <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#e0f2fe', color: '#0369a1' }}>
+                CURRENT PLAN
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: 32, fontWeight: 800, margin: '10px 0' }}>
+            $0 <span style={{ fontSize: 13, fontWeight: 400, color: '#64748b' }}>/ month</span>
+          </div>
+          <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 20px', fontSize: 13, color: '#334155', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <li><Check size={14} color="#16a34a" /> Up to 3 monitored websites</li>
+            <li><Check size={14} color="#16a34a" /> 25 automated 24-point scans / month</li>
+            <li><Check size={14} color="#16a34a" /> 30 & 60-minute uptime monitoring</li>
+            <li><Check size={14} color="#16a34a" /> Email alerts & AI root-cause diagnostics</li>
+          </ul>
+          <button
+            className={`btn ${currentPlan === 'Free' ? 'btn-secondary' : 'btn-primary'}`}
+            style={{ width: '100%' }}
+            disabled={currentPlan === 'Free' || updating}
+            onClick={() => handleSelectPlan('Free')}
+          >
+            {currentPlan === 'Free' ? 'Active Plan' : 'Downgrade to Free'}
+          </button>
+        </div>
+
+        {/* Pro Tier */}
+        <div className="card" style={{ padding: 22, border: currentPlan === 'Pro' ? '2px solid #10b981' : '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: 18, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Zap size={18} color="#10b981" /> Pro Agency
+            </h3>
+            {currentPlan === 'Pro' && (
+              <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#dcfce7', color: '#166534' }}>
+                CURRENT PLAN
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: 32, fontWeight: 800, margin: '10px 0' }}>
+            ${billingCycle === 'annual' ? 23 : 29}{' '}
+            <span style={{ fontSize: 13, fontWeight: 400, color: '#64748b' }}>/ month</span>
+          </div>
+          <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 20px', fontSize: 13, color: '#334155', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <li><Check size={14} color="#16a34a" /> Up to 25 monitored websites</li>
+            <li><Check size={14} color="#16a34a" /> 500 automated 24-point scans / month</li>
+            <li><Check size={14} color="#16a34a" /> High-frequency 5 & 15-minute uptime checks</li>
+            <li><Check size={14} color="#16a34a" /> Visual regression baselines & multi-role team collaboration</li>
+          </ul>
+          <button
+            className={`btn ${currentPlan === 'Pro' ? 'btn-secondary' : 'btn-primary'}`}
+            style={{ width: '100%' }}
+            disabled={currentPlan === 'Pro' || updating}
+            onClick={() => handleSelectPlan('Pro')}
+          >
+            {currentPlan === 'Pro' ? 'Active Plan' : 'Upgrade to Pro (Sandbox)'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

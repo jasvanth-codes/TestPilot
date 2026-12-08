@@ -20,4 +20,10 @@ export function getArtifactUrl(runId, type) {
   return `${API_BASE}/runs/${runId}/artifacts/${type}?token=${encodeURIComponent(token)}`;
 }
 
+export function getVisualImageUrl(projectId, kind, filename) {
+  if (!filename) return null;
+  const token = localStorage.getItem('testpilot_token') || '';
+  return `${API_BASE}/visual/projects/${projectId}/image/${kind}/${encodeURIComponent(filename)}?token=${encodeURIComponent(token)}`;
+}
+
 export default api;

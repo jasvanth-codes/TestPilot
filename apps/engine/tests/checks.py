@@ -48,7 +48,15 @@ def make_check(key, name, status, description, evidence, severity="Informational
     }
 
 
-def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str, video_path: str = None):
+def stabilize_dynamic_content(pg, mask_selectors):
+    try:
+        pg.add_style_tag(content='*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; caret-color: transparent !important; }')
+        for sel in (mask_selectors or []):
+            pg.evaluate("(s) => document.querySelectorAll(s).forEach(el => { el.style.visibility = 'hidden'; })", sel)
+    except Exception:
+        pass
+
+def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str, video_path: str = None, mask_selectors=None):
     start_ts = time.time()
     checks = []
     console_errors = []
@@ -461,7 +469,8 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str, vi
             except Exception:
                 pass
 
-        # 8. Desktop screenshot
+        # 8. Desktop screenshot (with dynamic content stabilization)
+        stabilize_dynamic_content(page, mask_selectors)
         page.screenshot(path=desktop_path, full_page=False)
         checks.append(
             make_check(
@@ -504,7 +513,8 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str, vi
         except Exception:
             m_page.goto(final_url, wait_until="domcontentloaded", timeout=25000)
 
-        # 9. Mobile viewport screenshot
+        # 9. Mobile viewport screenshot (with dynamic content stabilization)
+        stabilize_dynamic_content(m_page, mask_selectors)
         m_page.screenshot(path=mobile_path, full_page=False)
         checks.append(
             make_check(
@@ -1011,3 +1021,4 @@ def run_all_checks(playwright, url: str, desktop_path: str, mobile_path: str, vi
             "They do not replace full WCAG accessibility audits, authenticated workflow suites, or server-side database/unit tests."
         ),
     }
+

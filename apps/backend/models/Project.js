@@ -21,7 +21,21 @@ const projectSchema = new mongoose.Schema({
     warnings: { type: Number, default: 0 },
     info: { type: Number, default: 0 },
     total: { type: Number, default: 0 }
-  }
+  },
+  // Phase 1: Uptime Monitoring fields
+  uptimeIntervalMinutes: {
+    type: Number,
+    enum: [0, 5, 15, 30, 60],
+    default: 0
+  },
+  uptimeStatus: {
+    type: String,
+    enum: ['UNKNOWN', 'UP', 'DEGRADED', 'DOWN'],
+    default: 'UNKNOWN'
+  },
+  lastUptimeCheckedAt: { type: Date, default: null },
+  nextUptimeCheckAt: { type: Date, default: null, index: true },
+  lastResponseTimeMs: { type: Number, default: null }
 }, { timestamps: true });
 
 module.exports = mongoose.model('Project', projectSchema);

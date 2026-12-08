@@ -1,9 +1,14 @@
-﻿const mongoose = require('mongoose');
+﻿const fs = require('fs');
+const path = require('path');
+const mongoose = require('mongoose');
 const Project = require('../models/Project');
 const TestRun = require('../models/TestRun');
 const Issue = require('../models/Issue');
+const VisualBaseline = require('../models/VisualBaseline');
 const { validateTargetUrl } = require('./urlValidator');
 const { executePlaywrightScan } = require('./runnerService');
+const { dispatchAlert } = require('./emailService');
+const { getBaselinesDir, recordVisualComparison } = require('./visualRegressionService');
 
 function computeUpdateGuard(previousRun, currentChecks) {
   if (!previousRun) {
@@ -64,12 +69,31 @@ async function executeProjectScan(project) {
   await project.save();
 
   const previousRun = await TestRun.findOne({ projectId: project._id, userId: project.userId }).sort({ createdAt: -1 });
+  const existingBaseline = await VisualBaseline.findOne({ projectId: project._id }).lean();
   const runObjectId = new mongoose.Types.ObjectId();
+
+  let baselineDesktopPath = '';
+  let baselineMobilePath = '';
+  if (existingBaseline) {
+    const bDir = getBaselinesDir();
+    if (existingBaseline.desktopBaselineFile) {
+      const pDesk = path.join(bDir, existingBaseline.desktopBaselineFile);
+      if (fs.existsSync(pDesk)) baselineDesktopPath = pDesk;
+    }
+    if (existingBaseline.mobileBaselineFile) {
+      const pMob = path.join(bDir, existingBaseline.mobileBaselineFile);
+      if (fs.existsSync(pMob)) baselineMobilePath = pMob;
+    }
+  }
 
   const engineResult = await executePlaywrightScan({
     url: safeUrl,
     projectName: project.name,
-    runId: runObjectId.toString()
+    runId: runObjectId.toString(),
+    baselineDesktopPath,
+    baselineMobilePath,
+    diffThreshold: existingBaseline?.thresholdPercent ?? 1.0,
+    maskSelectors: existingBaseline?.maskSelectors || []
   });
 
   const comparison = computeUpdateGuard(previousRun, engineResult.checks || []);
@@ -92,6 +116,13 @@ async function executeProjectScan(project) {
     limitationsNote: engineResult.limitations_note || ''
   });
 
+  const visualComparison = await recordVisualComparison({
+    userId: project.userId,
+    projectId: project._id,
+    run: testRun,
+    engineVisualResult: engineResult.visual_regression
+  });
+
   const activeKeys = new Set();
   for (const check of testRun.checks) {
     if (check.status === 'FAIL' || check.status === 'WARNING') {
@@ -109,6 +140,21 @@ async function executeProjectScan(project) {
         existingIssue.occurrences += 1;
         existingIssue.lastDetectedAt = new Date();
         await existingIssue.save();
+
+        if (existingIssue.occurrences >= 3) {
+          await dispatchAlert({
+            userId: project.userId,
+            projectId: project._id,
+            eventType: 'REPEATED_ISSUE',
+            subject: `[TestPilot Repeated Issue] ${check.name} (${existingIssue.occurrences}x) on ${project.name}`,
+            title: `Repeated Defect Detected (${existingIssue.occurrences} occurrences): ${check.name}`,
+            projectName: project.name,
+            targetUrl: safeUrl,
+            details: `${check.description} Evidence: ${check.evidence}`,
+            actionHint: check.recommendation || 'Review recurring issue in the Issues register.',
+            dedupeKey: `REPEATED_ISSUE:${project._id}:${check.key}`
+          }).catch(() => {});
+        }
       } else {
         await Issue.create({
           userId: project.userId,
@@ -123,6 +169,21 @@ async function executeProjectScan(project) {
           recommendation: check.recommendation || '',
           screenshotFile: testRun.desktopScreenshot
         });
+
+        if (check.severity === 'Critical') {
+          await dispatchAlert({
+            userId: project.userId,
+            projectId: project._id,
+            eventType: 'NEW_CRITICAL_ISSUE',
+            subject: `[TestPilot Critical] ${check.name} detected on ${project.name}`,
+            title: `New Critical Issue: ${check.name}`,
+            projectName: project.name,
+            targetUrl: safeUrl,
+            details: `${check.description} Evidence: ${check.evidence}`,
+            actionHint: check.recommendation || 'Immediate investigation recommended.',
+            dedupeKey: `CRITICAL_ISSUE:${project._id}:${check.key}`
+          }).catch(() => {});
+        }
       }
     }
   }
@@ -140,7 +201,7 @@ async function executeProjectScan(project) {
   project.latestSummary = testRun.summary;
   await project.save();
 
-  return { testRun, project };
+  return { testRun, project, visualComparison };
 }
 
 module.exports = { executeProjectScan, computeUpdateGuard };

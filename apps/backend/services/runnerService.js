@@ -2,7 +2,15 @@
 const path = require('path');
 const fs = require('fs');
 
-function executePlaywrightScan({ url, projectName, runId }) {
+function executePlaywrightScan({
+  url,
+  projectName,
+  runId,
+  baselineDesktopPath = '',
+  baselineMobilePath = '',
+  diffThreshold = 1.0,
+  maskSelectors = []
+}) {
   return new Promise((resolve, reject) => {
     const pythonPath = process.env.PYTHON_PATH || 'python';
     const engineDir = process.env.ENGINE_DIR || path.resolve(__dirname, '../../engine');
@@ -12,15 +20,26 @@ function executePlaywrightScan({ url, projectName, runId }) {
       scriptPath,
       '--url', url,
       '--project', projectName,
-      '--run-id', String(runId)
+      '--run-id', String(runId),
+      '--diff-threshold', String(diffThreshold)
     ];
+
+    if (baselineDesktopPath) {
+      args.push('--baseline-desktop', baselineDesktopPath);
+    }
+    if (baselineMobilePath) {
+      args.push('--baseline-mobile', baselineMobilePath);
+    }
+    if (Array.isArray(maskSelectors) && maskSelectors.length > 0) {
+      args.push('--mask-selectors', maskSelectors.join(','));
+    }
 
     execFile(
       pythonPath,
       args,
       {
         cwd: engineDir,
-        timeout: 90000,
+        timeout: 95000,
         maxBuffer: 5 * 1024 * 1024,
         windowsHide: true
       },

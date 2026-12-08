@@ -1,6 +1,6 @@
 ﻿import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Activity, Globe, AlertTriangle, LogOut, Menu, X, ShieldCheck } from 'lucide-react';
+import { Activity, Globe, Radio, BarChart3, AlertTriangle, Sparkles, Eye, Users, CreditCard, Settings, LogOut, Menu, X, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 
 export default function AppLayout() {
@@ -9,8 +9,15 @@ export default function AppLayout() {
 
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: Activity },
-    { to: '/projects', label: 'Websites', icon: Globe },
-    { to: '/issues', label: 'Issues', icon: AlertTriangle }
+    { to: '/projects', label: 'Projects', icon: Globe },
+    { to: '/uptime', label: 'Uptime Monitoring', icon: Radio },
+    { to: '/issues', label: 'Issues', icon: AlertTriangle },
+    { to: '/ai-analyzer', label: 'AI Bug Analyzer', icon: Sparkles },
+    { to: '/analytics', label: 'Analytics', icon: BarChart3 },
+    { to: '/visual-regression', label: 'Visual Regression', icon: Eye },
+    { to: '/team', label: 'Team', icon: Users },
+    { to: '/subscription', label: 'Subscription', icon: CreditCard },
+    { to: '/settings', label: 'Settings', icon: Settings }
   ];
 
   return (

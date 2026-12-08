@@ -1,33 +1,33 @@
 ﻿const path = require('path');
 const fs = require('fs');
-const Project = require('../models/Project');
 const TestRun = require('../models/TestRun');
 const Issue = require('../models/Issue');
 const { executeProjectScan } = require('../services/scanOrchestrator');
+const { getAccessibleProjectIds, authorizeProjectAccess } = require('../services/rbacService');
 
 exports.runTestForProject = async (req, res, next) => {
-  const project = await Project.findOne({ _id: req.params.id, userId: req.user.id });
-  if (!project) {
-    return res.status(404).json({ message: 'Project not found.' });
-  }
-
+  let project;
   try {
+    const access = await authorizeProjectAccess(req.user, req.params.id, 'Member');
+    project = access.project;
     const result = await executeProjectScan(project);
     res.status(201).json(result);
   } catch (err) {
-    project.latestStatus = 'ERROR';
-    await project.save().catch(() => {});
+    if (project && err.statusCode !== 403) {
+      project.latestStatus = 'ERROR';
+      await project.save().catch(() => {});
+    }
     next(err);
   }
 };
 
 exports.getTestRun = async (req, res, next) => {
   try {
-    const run = await TestRun.findOne({ _id: req.params.runId, userId: req.user.id })
-      .populate('projectId', 'name url');
+    const run = await TestRun.findById(req.params.runId).populate('projectId', 'name url');
     if (!run) {
       return res.status(404).json({ message: 'Test run not found.' });
     }
+    await authorizeProjectAccess(req.user, run.projectId._id || run.projectId, 'Viewer');
     res.json({ run });
   } catch (err) {
     next(err);
@@ -36,7 +36,8 @@ exports.getTestRun = async (req, res, next) => {
 
 exports.listIssues = async (req, res, next) => {
   try {
-    const filter = { userId: req.user.id };
+    const projectIds = await getAccessibleProjectIds(req.user.id, req.user.email);
+    const filter = { projectId: { $in: projectIds } };
     if (req.query.status && ['Open', 'Resolved'].includes(req.query.status)) {
       filter.status = req.query.status;
     }
@@ -55,10 +56,11 @@ exports.listIssues = async (req, res, next) => {
 exports.downloadArtifact = async (req, res, next) => {
   try {
     const { runId, type } = req.params;
-    const run = await TestRun.findOne({ _id: runId, userId: req.user.id });
+    const run = await TestRun.findById(runId);
     if (!run) {
       return res.status(404).json({ message: 'Report or artifact not found.' });
     }
+    await authorizeProjectAccess(req.user, run.projectId, 'Viewer');
 
     const engineDir = process.env.ENGINE_DIR || path.resolve(__dirname, '../../engine');
     let targetFile = null;
