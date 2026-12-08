@@ -1,0 +1,23 @@
+﻿import axios from 'axios';
+
+const API_BASE = 'http://localhost:5000/api';
+
+const api = axios.create({
+  baseURL: API_BASE,
+  timeout: 110000
+});
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('testpilot_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+export function getArtifactUrl(runId, type) {
+  const token = localStorage.getItem('testpilot_token') || '';
+  return `${API_BASE}/runs/${runId}/artifacts/${type}?token=${encodeURIComponent(token)}`;
+}
+
+export default api;
