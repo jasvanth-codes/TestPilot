@@ -186,3 +186,36 @@
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root, .app-shell, .main-content { max-width: 100%; overflow-x: clip; }
 
+
+/* Fix mobile/tablet top header positioning & drawer width */
+@media (max-width: 1024px) {
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sidebar,
+  aside {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 260px !important;
+    max-width: 80vw !important;
+    z-index: 1000;
+    box-shadow: 4px 0 24px rgba(15, 23, 42, 0.15);
+    overflow-y: auto;
+  }
+
+  .mobile-header,
+  .topbar-mobile {
+    position: sticky !important;
+    top: 0 !important;
+    bottom: auto !important;
+    width: 100% !important;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
