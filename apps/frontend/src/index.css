@@ -629,3 +629,7 @@ tr:last-child td {
 }
 
 
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root, .app-shell, .main-content { max-width: 100%; overflow-x: clip; }
+
