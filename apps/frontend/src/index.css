@@ -613,23 +613,42 @@ tr:last-child td {
 
 @media (max-width: 768px) {
   .app-shell {
-  display: flex;
-  min-height: 100vh;
-  background: transparent;
-}
-  .mobile-topbar { display: flex; }
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background: transparent;
+  }
+  .mobile-topbar {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 900;
+    width: 100%;
+  }
   .sidebar {
     display: none;
-    width: 100%;
-    height: auto;
-    position: static;
+    position: fixed;
+    top: 55px;
+    left: 0;
+    bottom: 0;
+    width: 260px;
+    max-width: 82vw;
+    height: calc(100vh - 55px);
+    z-index: 1000;
+    box-shadow: 6px 0 24px rgba(15, 23, 42, 0.16);
+    overflow-y: auto;
   }
-  .sidebar.open { display: flex; }
-  .main-area { padding: 18px 16px; }
+  .sidebar.open {
+    display: flex;
+  }
+  .main-area {
+    padding: 18px 16px;
+  }
 }
 
 
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root, .app-shell, .main-content { max-width: 100%; overflow-x: clip; }
+
 
